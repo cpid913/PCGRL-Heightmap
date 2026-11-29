@@ -77,10 +77,10 @@ class Args:
     # heightmap: where the maps live and how often to try the test maps
     maps_folder: str = "maps"
     """folder with the numbered map json files"""
-    eval_fraction: float = 0.2
-    """fraction of maps held out for testing, shuffled with the run seed"""
-    eval_every: int = 50_000
-    """run the test maps every this many steps and keep the best model"""
+    eval_every: int = 5_000
+    """evaluate at step 0 and the first rollout boundary at or after each interval"""
+    checkpoint_every: int = 100_000
+    """save and evaluate a checkpoint at the first rollout boundary at or after each interval"""
 
     # to be filled in runtime
     batch_size: int = 0
@@ -171,6 +171,8 @@ def play_map_greedily(agent, env, device):
         "map_id": info["map_id"],
         "return": episodic_return,
         "length": info["edits_made"],
+        "raise_edits": info["raise_edits"],
+        "lower_edits": info["lower_edits"],
         "terminated": bool(terminated),
         "main_reachable": bool(info["main_reached"]),
         "side_reached": info["side_count"],
@@ -198,6 +200,8 @@ def score_eval(results):
         "side_mae": float(np.mean([abs(r["side_error"]) for r in results])),
         "mean_return": float(np.mean([r["return"] for r in results])),
         "mean_length": float(np.mean([r["length"] for r in results])),
+        "raise_edits": sum(r["raise_edits"] for r in results),
+        "lower_edits": sum(r["lower_edits"] for r in results),
     }
     failed = [r for r in results if not r["terminated"]]
     if failed:
@@ -211,7 +215,8 @@ def format_eval(results, scores, split="held-out"):
     return (
         f"EVAL on {len(results)} {split} maps: success_rate={scores['success_rate']:.2%}, "
         f"main_success_rate={scores['main_success_rate']:.2%}, side_success_rate={scores['side_success_rate']:.2%}, "
-        f"side_mae={scores['side_mae']:.2f}, mean_return={scores['mean_return']:.2f}, mean_length={scores['mean_length']:.1f}"
+        f"side_mae={scores['side_mae']:.2f}, mean_return={scores['mean_return']:.2f}, "
+        f"mean_length={scores['mean_length']:.1f}, raise_edits={scores['raise_edits']}, lower_edits={scores['lower_edits']}"
     )
 
 
@@ -226,6 +231,8 @@ EVAL_CSV_COLUMNS = [
     "mean_length",
     "failed_side_abs_error",
     "failed_side_signed_error",
+    "raise_edits",
+    "lower_edits",
 ]
 
 
@@ -245,9 +252,33 @@ def append_eval_csv(path, step, scores):
                 row.append(f"{value * 100:.2f}")
             elif name == "mean_length":
                 row.append(f"{value:.1f}")
+            elif name in ("raise_edits", "lower_edits"):
+                row.append(value)
             else:
                 row.append(f"{value:.2f}")
         out.writerow(row)
+
+
+def evaluate_and_log(agent, train_records, test_records, device, writer, run_name, step, best_test_success):
+    """Record both splits and retain the checkpoint with the highest held-out success."""
+    for split, records, csv_name, chart_prefix in (
+        ("held-out", test_records, "test_evals.csv", "eval"),
+        ("train", train_records, "train_evals.csv", "train_eval"),
+    ):
+        results = evaluate_maps(agent, records, device)
+        scores = score_eval(results)
+        for name, value in scores.items():
+            writer.add_scalar(f"{chart_prefix}/{name}", value, step)
+        print(f"global_step={step}, {format_eval(results, scores, split)}")
+        append_eval_csv(f"runs/{run_name}/{csv_name}", step, scores)
+        if split == "held-out":
+            writer.add_scalar("charts/test_success", scores["success_rate"], step)
+            if scores["success_rate"] > best_test_success:
+                best_test_success = scores["success_rate"]
+                torch.save(agent.state_dict(), f"runs/{run_name}/agent.pt")
+                print(f"saved runs/{run_name}/agent.pt")
+    writer.flush()
+    return best_test_success
 
 
 # heightmap: folder name is "run 1 2026-11-15 19-19", next free number and the local start time
@@ -265,6 +296,10 @@ def next_run_name():
 
 if __name__ == "__main__":
     args = tyro.cli(Args)
+    if args.eval_every <= 0:
+        raise ValueError("eval_every must be positive")
+    if args.checkpoint_every <= 0:
+        raise ValueError("checkpoint_every must be positive")
     args.batch_size = int(args.num_envs * args.num_steps)
     args.minibatch_size = int(args.batch_size // args.num_minibatches)
     args.num_iterations = args.total_timesteps // args.batch_size
@@ -295,11 +330,12 @@ if __name__ == "__main__":
 
     device = torch.device("cuda" if torch.cuda.is_available() and args.cuda else "cpu")
 
-    # heightmap: same shuffle-and-holdout as pqn.py, so a shared seed tests the same maps
+    # heightmap: fixed held-out IDs shared with Peini; the seed only affects training.
     records = load_maps(args.maps_folder)
-    train_records, test_records = split_maps(records, args.seed, args.eval_fraction)
+    train_records, test_records = split_maps(records)
     test_ids = ", ".join(str(record["id"]) for record in test_records)
     print(f"{len(train_records)} train maps, {len(test_records)} test maps: {test_ids}")
+    writer.add_text("eval_map_ids", test_ids)
 
     # env setup
     # heightmap: SAME_STEP reset matches the older gym behavior this file was written for
@@ -329,9 +365,12 @@ if __name__ == "__main__":
     next_obs = torch.Tensor(next_obs).to(device)
     next_done = torch.zeros(args.num_envs).to(device)
     next_action_mask = torch.tensor(infos["action_mask"]).to(device)  # heightmap
-    # heightmap: test-map bookkeeping
-    best_test_success = -1.0
-    last_eval_step = 0
+    # Log the untrained policy before any rollout collection or optimizer update.
+    best_test_success = evaluate_and_log(
+        agent, train_records, test_records, device, writer, run_name, global_step, -1.0
+    )
+    next_eval_step = args.eval_every
+    next_checkpoint_step = args.checkpoint_every
 
     for iteration in range(1, args.num_iterations + 1):
         # Annealing the rate if instructed to do so.
@@ -468,25 +507,24 @@ if __name__ == "__main__":
         print("SPS:", int(global_step / (time.time() - start_time)))
         writer.add_scalar("charts/SPS", int(global_step / (time.time() - start_time)), global_step)
 
-        # heightmap: score the held-out maps and the training maps, and keep the model that solves the most held-out maps
-        if global_step - last_eval_step >= args.eval_every or iteration == args.num_iterations:
-            last_eval_step = global_step
-            for split, records, csv_name, chart_prefix in (
-                ("held-out", test_records, "test_evals.csv", "eval"),
-                ("train", train_records, "train_evals.csv", "train_eval"),
-            ):
-                results = evaluate_maps(agent, records, device)
-                scores = score_eval(results)
-                for name, value in scores.items():
-                    writer.add_scalar(f"{chart_prefix}/{name}", value, global_step)
-                print(f"global_step={global_step}, {format_eval(results, scores, split)}")
-                append_eval_csv(f"runs/{run_name}/{csv_name}", global_step, scores)
-                if split == "held-out":
-                    writer.add_scalar("charts/test_success", scores["success_rate"], global_step)
-                    if scores["success_rate"] > best_test_success:
-                        best_test_success = scores["success_rate"]
-                        torch.save(agent.state_dict(), f"runs/{run_name}/agent.pt")
-                        print(f"saved runs/{run_name}/agent.pt")
+        checkpoint_due = global_step >= next_checkpoint_step
+        final_rollout = iteration == args.num_iterations
+        if checkpoint_due:
+            checkpoint_path = f"runs/{run_name}/agent_step_{global_step}.pt"
+            torch.save(agent.state_dict(), checkpoint_path)
+            print(f"saved {checkpoint_path}")
+            next_checkpoint_step = (global_step // args.checkpoint_every + 1) * args.checkpoint_every
+        if final_rollout:
+            final_path = f"runs/{run_name}/agent_final.pt"
+            torch.save(agent.state_dict(), final_path)
+            print(f"saved {final_path} at step {global_step}")
+
+        # Evaluate the policy after updates and whenever a checkpoint is saved.
+        if global_step >= next_eval_step or checkpoint_due or final_rollout:
+            best_test_success = evaluate_and_log(
+                agent, train_records, test_records, device, writer, run_name, global_step, best_test_success
+            )
+            next_eval_step = (global_step // args.eval_every + 1) * args.eval_every
 
     envs.close()
     writer.close()
