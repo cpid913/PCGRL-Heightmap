@@ -11,5 +11,10 @@ _pycache_/
 *.pywz
 *.pyzw
 *.pyz
-runs/
+runs_old/
 maps_edited/
+runs_old2/
+runs_old3/
+maps_new/
+maps_old/
+runs/

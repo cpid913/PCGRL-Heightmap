@@ -8,6 +8,7 @@ Used two ways:
        python evaluate_pqn.py runs/<run_name>             # evaluate all checkpoints so far
        python evaluate_pqn.py runs/<run_name> --watch     # keep evaluating new checkpoints until training ends
        python evaluate_pqn.py runs/<run_name> --model best_model.pt   # evaluate one saved model (per-map results)
+       python evaluate_pqn.py runs/<run_name> --random    # uniform random baseline on the same eval maps
      Results are printed and logged to TensorBoard under runs/<run_name>/eval_offline.
 """
 import glob
@@ -22,22 +23,38 @@ import numpy as np
 import torch
 import tyro
 
-from env import PQNEnv
+from env import EDIT_COUNT_CHANNEL, MAX_EDITS_PER_CELL, MAX_HEIGHT, PQNEnv, heights_from_obs
 from path_finding import floodfill_stop
 
 
 def valid_action_mask(obs):
-    """obs: (B, C, 16, 16) tensor, channel 0 = raw heightmap (1..8).
-    Returns a (B, 512) bool mask: actions 0-255 raise a cell (valid if height < 8),
+    """obs: (B, C, 16, 16) tensor from PQNEnv (heights decoded with env.heights_from_obs).
+    Returns a (B, 512) bool mask: actions 0-255 raise a cell (valid if height < MAX_HEIGHT),
     256-511 lower a cell (valid if height > 1). Row-major, so action a -> cell (a // 16, a % 16),
-    matching PQNEnv.step. If the heightmap channel is ever rescaled, update these thresholds."""
-    h = obs[:, 0].reshape(obs.shape[0], -1)
-    return torch.cat([h < 8, h > 1], dim=1)
+    matching PQNEnv.step.
+    A cell edited MAX_EDITS_PER_CELL times this episode (edit count channel) has both actions masked."""
+    h = heights_from_obs(obs).reshape(obs.shape[0], -1)
+    unlocked = obs[:, EDIT_COUNT_CHANNEL].reshape(obs.shape[0], -1) < MAX_EDITS_PER_CELL
+    return torch.cat([(h < MAX_HEIGHT) & unlocked, (h > 1) & unlocked], dim=1)
 
 
 def masked_q(q_values, mask):
     """Invalid actions get -inf so max/argmax only ever consider valid actions."""
     return q_values.masked_fill(~mask, float("-inf"))
+
+
+class RandomPolicy(torch.nn.Module):
+    """Uniform random baseline that plugs into evaluate() in place of the Q-network.
+    It returns random scores, so after masked_q + argmax the action is uniform over the *valid* actions
+    (same action mask the agent uses). Stochastic: run several episodes with different seeds and average."""
+
+    def __init__(self, num_actions=512, seed=0):
+        super().__init__()
+        self.num_actions = num_actions
+        self.generator = torch.Generator().manual_seed(seed)
+
+    def forward(self, obs):
+        return torch.rand((obs.shape[0], self.num_actions), generator=self.generator).to(obs.device)
 
 
 def load_pqn_maps():
@@ -162,6 +179,10 @@ class EvalArgs:
     """only used if the run has no eval_maps.json: must match the training --eval-fraction"""
     model: str = ""
     """evaluate just this one file in run_dir instead of the checkpoints, e.g. --model best_model.pt"""
+    random: bool = False
+    """evaluate a uniform random policy (over valid actions) on this run's eval maps instead of a model"""
+    random_episodes: int = 10
+    """with --random: how many episodes per eval map (each with its own seed); results are averaged"""
 
 
 def checkpoint_step(path):
@@ -177,8 +198,16 @@ def load_eval_maps(args):
             ids = json.load(f)["eval_map_ids"]
         by_id = {m["id"]: m for m in maps}
         return [by_id[i] for i in ids]
-    print(f"no eval_maps.json in {args.run_dir}, recomputing the split from seed={args.seed}")
-    return split_maps(maps, args.seed, args.eval_fraction)[1]
+    # pqn.py splits with --split-seed (not --seed): use the run's own config when it has one
+    seed, fraction = args.seed, args.eval_fraction
+    config_path = os.path.join(args.run_dir, "snapshot", "config.json")
+    if os.path.exists(config_path):
+        with open(config_path, encoding="utf-8") as f:
+            config = json.load(f)
+        seed = config.get("split_seed", seed)
+        fraction = config.get("eval_fraction", fraction)
+    print(f"no eval_maps.json in {args.run_dir}, recomputing the split from seed={seed}, eval_fraction={fraction}")
+    return split_maps(maps, seed, fraction)[1]
 
 
 def evaluate_single(args, q_network, eval_maps, device, SummaryWriter):
@@ -203,17 +232,41 @@ def evaluate_single(args, q_network, eval_maps, device, SummaryWriter):
     writer.close()
 
 
+def evaluate_random(args, eval_maps, device, SummaryWriter):
+    """--random: uniform random baseline on the same held-out maps as the run. Plays args.random_episodes
+    episodes per map (seed = episode index), prints each episode's summary, then the average over all of them.
+    TensorBoard output goes to runs/<run>/eval_offline/random (x axis = episode index)."""
+    writer = SummaryWriter(os.path.join(args.run_dir, "eval_offline", "random"))
+    all_results = []
+    for episode in range(args.random_episodes):
+        results = evaluate(RandomPolicy(seed=episode), eval_maps, device)
+        log_eval(writer, results, episode)
+        all_results.extend(results)
+    writer.close()
+    print(f"\nRANDOM BASELINE, averaged over {args.random_episodes} episodes x {len(eval_maps)} maps:")
+    print(f"  success_rate={np.mean([r['terminated'] for r in all_results]):.2%}, "
+          f"main_success_rate={np.mean([r['main_reachable'] for r in all_results]):.2%}, "
+          f"side_success_rate={np.mean([r['side_error'] == 0 for r in all_results]):.2%}, "
+          f"side_mae={np.mean([abs(r['side_error']) for r in all_results]):.2f}, "
+          f"mean_return={np.mean([r['return'] for r in all_results]):.2f}, "
+          f"mean_length={np.mean([r['length'] for r in all_results]):.1f}, "
+          f"mean_cells_changed={np.mean([r['cells_changed'] for r in all_results]):.1f}")
+
+
 def main(args):
     # Imported here (not at the top) because pqn.py imports this module
     from torch.utils.tensorboard import SummaryWriter
-    from pqn import QNetwork
+    from pqn import network_for_run
 
     device = torch.device("cuda" if torch.cuda.is_available() and args.cuda else "cpu")
     eval_maps = load_eval_maps(args)
+    if args.random:
+        evaluate_random(args, eval_maps, device, SummaryWriter)
+        return
     probe = PQNEnv(eval_maps)
     spaces = SimpleNamespace(single_observation_space=probe.observation_space,
                              single_action_space=probe.action_space)
-    q_network = QNetwork(spaces).to(device)
+    q_network = network_for_run(args.run_dir, spaces).to(device)
 
     if args.model:
         evaluate_single(args, q_network, eval_maps, device, SummaryWriter)

@@ -101,40 +101,98 @@ def floodfill(heightmap, start):
 
     return visited
 
+# '''
+# Floodfill that stops when reaches the main quest (maybe try a different stopping condition?)
+# '''
+# def floodfill_stop(heightmap, start, goal):
+#     # The search heap that pops the cell with the smallest heuristic score
+#     current_step = {start}
+#     stop = False
+#     visited = set()
+#     step_count = 0
+#
+#     # Loop until the stopping criteria is met
+#     while not stop and current_step:
+#         new_step = set()
+#         for current in current_step:
+#             # Skip visited cell
+#             if current in visited:
+#                 continue
+#             # Stop the loop if the goal is reached
+#             if current == goal:
+#                 visited.add(current)
+#                 stop = True
+#
+#             visited.add(current)
+#
+#             for nb in get_neighbors(heightmap, current):
+#                 # Skip visited cell
+#                 if nb in visited:
+#                     continue
+#                 new_step.add(nb)
+#
+#         current_step = new_step
+#         step_count += 1
+#
+#     return visited
+
 '''
-Floodfill that stops when reaches the main quest (maybe try a different stopping condition?)
+Floodfill that stops when reaches the main quest (faster version of the one above, same output).
+Returns every cell whose step distance from start is <= the goal's distance,
+or the whole reachable region if the goal is unreachable.
+Speedups: reads heights from a flat Python list instead of indexing numpy per cell,
+uses flat int indices (r * cols + c) instead of tuples, inlines the neighbor checks,
+and marks cells as seen when they are queued so each cell is processed once.
 '''
 def floodfill_stop(heightmap, start, goal):
-    # The search heap that pops the cell with the smallest heuristic score
-    current_step = {start}
-    stop = False
-    visited = set()
-    step_count = 0
+    # Flatten the heightmap into a plain Python list (works for numpy arrays and nested lists)
+    h = heightmap.ravel().tolist() if hasattr(heightmap, "ravel") else [v for row in heightmap for v in row]
+    rows, cols = len(heightmap), len(heightmap[0])
+    n = rows * cols
+    s = start[0] * cols + start[1]
+    g = goal[0] * cols + goal[1]
 
-    # Loop until the stopping criteria is met
-    while not stop and current_step:
-        new_step = set()
-        for current in current_step:
-            # Skip visited cell
-            if current in visited:
-                continue
-            # Stop the loop if the goal is reached
-            if current == goal:
-                visited.add(current)
-                stop = True
+    seen = bytearray(n)
+    seen[s] = 1
+    frontier = [s]
+    out = [s]
+    found = s == g
 
-            visited.add(current)
+    # Expand one BFS layer at a time; stop after the layer that contains the goal
+    while frontier and not found:
+        nxt = []
+        for i in frontier:
+            hi = h[i]
+            c = i % cols
+            # Up
+            if i >= cols:
+                j = i - cols
+                if not seen[j] and -1 <= h[j] - hi <= 1:
+                    seen[j] = 1
+                    nxt.append(j)
+            # Down
+            if i < n - cols:
+                j = i + cols
+                if not seen[j] and -1 <= h[j] - hi <= 1:
+                    seen[j] = 1
+                    nxt.append(j)
+            # Left
+            if c:
+                j = i - 1
+                if not seen[j] and -1 <= h[j] - hi <= 1:
+                    seen[j] = 1
+                    nxt.append(j)
+            # Right
+            if c != cols - 1:
+                j = i + 1
+                if not seen[j] and -1 <= h[j] - hi <= 1:
+                    seen[j] = 1
+                    nxt.append(j)
+        out.extend(nxt)
+        found = seen[g]
+        frontier = nxt
 
-            for nb in get_neighbors(heightmap, current):
-                # Skip visited cell
-                if nb in visited:
-                    continue
-                new_step.add(nb)
-
-        current_step = new_step
-        step_count += 1
-
-    return visited
+    return {(i // cols, i % cols) for i in out}
 
 '''
 Floodfill but with heuristic
@@ -168,3 +226,44 @@ def floodfill_heuristic(heightmap, start, goal, shortest_len):
                     heapq.heappush(search_heap, (f, next_g, nb))
 
     return visited
+'''
+Dijkstra for the cheapest way to make the main quest reachable.
+Stepping from cell c to a 4-neighbor a costs max(0, |h_a - h_c| - 1), i.e. how many height units
+exceed the one-block climb/drop limit. Every cell in floodfill_area (plus spawn) is a source with
+cost 0, so if goal is already in the area the result is 0.
+Returns the minimum total cost from the spawn/floodfill area to goal (always finite on a grid).
+'''
+def dijkstra_cost(heightmap, spawn, goal, floodfill_area):
+    h = heightmap.ravel().tolist() if hasattr(heightmap, "ravel") else [v for row in heightmap for v in row]
+    rows, cols = len(heightmap), len(heightmap[0])
+    n = rows * cols
+    g = goal[0] * cols + goal[1]
+
+    INF = float("inf")
+    dist = [INF] * n
+    heap = []
+    for r, c in set(floodfill_area) | {tuple(spawn)}:
+        i = r * cols + c
+        dist[i] = 0
+        heap.append((0, i))
+    if dist[g] == 0:
+        return 0
+    heapq.heapify(heap)
+
+    done = bytearray(n)
+    while heap:
+        d, i = heapq.heappop(heap)
+        if done[i]:
+            continue
+        if i == g:
+            return d
+        done[i] = 1
+        hi = h[i]
+        c = i % cols
+        for j, ok in ((i - cols, i >= cols), (i + cols, i < n - cols), (i - 1, c != 0), (i + 1, c != cols - 1)):
+            if ok and not done[j]:
+                nd = d + max(0, abs(h[j] - hi) - 1)
+                if nd < dist[j]:
+                    dist[j] = nd
+                    heapq.heappush(heap, (nd, j))
+    return dist[g]
