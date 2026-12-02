@@ -14,7 +14,7 @@ NUM_HEIGHT_PLANES = 1 if HEIGHT_ENCODING == "raw" else MAX_HEIGHT
 # Observation channel holding each cell's edit count this episode (the last channel, see PQNEnv._obs)
 EDIT_COUNT_CHANNEL = NUM_HEIGHT_PLANES + 5
 # A cell edited this many times in an episode is locked: both of its actions are masked and step() ignores them
-MAX_EDITS_PER_CELL = 1
+MAX_EDITS_PER_CELL = 7
 
 
 def encode_heights(heightmap):
