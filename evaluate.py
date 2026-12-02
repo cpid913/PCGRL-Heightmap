@@ -24,7 +24,11 @@ def main():
     _, test_records = split_maps(load_maps(maps_folder))
     print("test maps:", ", ".join(str(record["id"]) for record in test_records))
     state_dict = torch.load(checkpoint_path, map_location="cpu", weights_only=True)
-    if state_dict["actor.0.weight"].shape[0] == 1:
+    if "context.0.weight" in state_dict:
+        from ppo_train_whole_map_guided import WholeMapAgent
+
+        agent_class, env_class = WholeMapAgent, HeightmapEnv
+    elif state_dict["actor.0.weight"].shape[0] == 1:
         from ppo_train_only_raise import Agent as RaiseOnlyAgent, RaiseOnlyHeightmapEnv
 
         agent_class, env_class = RaiseOnlyAgent, RaiseOnlyHeightmapEnv
