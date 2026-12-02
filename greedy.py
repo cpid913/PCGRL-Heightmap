@@ -2,7 +2,7 @@
 
 python greedy.py
 python greedy.py --map-ids 59 9 --max-steps 50
-python greedy.py --all-maps --maps-folder maps
+python greedy.py --all-maps --maps-folder maps_old
 
 Uses HeightmapEnv's reward, legal actions, and episode limit. Cells may be
 edited repeatedly, and negative-reward actions are still taken when best.
@@ -15,7 +15,7 @@ from pathlib import Path
 
 import numpy as np
 
-from heightmap_env import EVAL_MAP_IDS, MAX_EDITS, HeightmapEnv, load_maps
+from heightmap_env import EVAL_MAP_IDS, MAX_EDITS, PPO_MAPS_FOLDER, HeightmapEnv, load_maps
 
 
 def choose_action(env, rng):
@@ -92,7 +92,7 @@ def save_map(folder, env):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--maps-folder", default="maps")
+    parser.add_argument("--maps-folder", default=PPO_MAPS_FOLDER)
     selection = parser.add_mutually_exclusive_group()
     selection.add_argument("--all-maps", action="store_true")
     selection.add_argument("--map-ids", nargs="+", type=int)

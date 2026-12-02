@@ -16,7 +16,7 @@ from torch.distributions.categorical import Categorical
 from torch.utils.tensorboard import SummaryWriter
 
 # heightmap: our environment instead of a registered gym one
-from heightmap_env import HeightmapEnv, load_maps, split_maps
+from heightmap_env import PPO_MAPS_FOLDER, HeightmapEnv, load_maps, split_maps
 from guided_strategy import auxiliary_loss, prepare
 
 
@@ -76,7 +76,7 @@ class Args:
     """the target KL divergence threshold"""
 
     # heightmap: where the maps live and how often to try the test maps
-    maps_folder: str = "maps"
+    maps_folder: str = PPO_MAPS_FOLDER
     """folder with the numbered map json files"""
     eval_every: int = 10_000
     """evaluate at step 0 and the first rollout boundary at or after each interval"""

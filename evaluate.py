@@ -5,20 +5,20 @@ import sys
 import gymnasium as gym
 import torch
 
-from heightmap_env import HeightmapEnv, load_maps, split_maps
+from heightmap_env import PPO_MAPS_FOLDER, HeightmapEnv, load_maps, split_maps
 from ppo_train import Agent, format_eval, play_map_greedily, score_eval
 
 '''
 Plays every test map with a trained agent and writes the edited maps to maps_edited/.
 Usage: python evaluate.py runs/<run_name>/agent.pt [maps folder]
-Always evaluates the fixed map IDs shared with Peini, independent of the training seed.
+Always evaluates the fixed PPO map IDs, independent of the training seed.
 '''
 def main():
     if len(sys.argv) < 2:
         print("usage: python evaluate.py runs/<run_name>/agent.pt [maps folder]")
         return
     checkpoint_path = sys.argv[1]
-    maps_folder = sys.argv[2] if len(sys.argv) > 2 else "maps"
+    maps_folder = sys.argv[2] if len(sys.argv) > 2 else PPO_MAPS_FOLDER
     output_folder = os.path.join(os.path.dirname(os.path.abspath(__file__)), "maps_edited")
 
     _, test_records = split_maps(load_maps(maps_folder))
