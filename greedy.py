@@ -1,8 +1,8 @@
 """One-step reward-maximizing search; no policy training or lookahead.
 
 python greedy.py
-python greedy.py --map-ids 59 9 --max-steps 50
-python greedy.py --all-maps --maps-folder maps_old
+python greedy.py --map-ids 159 109 --max-steps 50
+python greedy.py --all-maps --maps-folder maps
 
 Uses HeightmapEnv's reward, legal actions, and episode limit. Cells may be
 edited repeatedly, and negative-reward actions are still taken when best.

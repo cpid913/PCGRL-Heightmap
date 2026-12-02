@@ -15,9 +15,9 @@ MAIN_QUEST_PROGRESS_WEIGHT = 0.5  # per tile closer in Manhattan distance
 MAIN_QUEST_REWARD = 10.0  # connecting the main quest, or losing it, is worth this much
 SUCCESS_BONUS = 10.0  # paid once on the edit that solves the map
 
-# Original map dataset and its fixed held-out IDs for PPO.
-PPO_MAPS_FOLDER = "maps_old"
-EVAL_MAP_IDS = (59, 9, 29, 1, 73, 54, 11, 27, 17, 64, 62, 88, 91, 14, 15, 43, 57, 97, 95, 69)
+# Current map dataset and its fixed held-out IDs for PPO.
+PPO_MAPS_FOLDER = "maps"
+EVAL_MAP_IDS = (159, 109, 129, 101, 173, 154, 111, 127, 117, 164, 162, 188, 191, 114, 115, 143, 157, 197, 195, 169)
 
 LOWER = 0
 RAISE = 1
