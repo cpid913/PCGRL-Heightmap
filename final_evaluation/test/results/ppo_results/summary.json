@@ -1,0 +1,14 @@
+{
+  "checkpoint_step": 120000,
+  "checkpoint_sha256": "24d8f66f71032af2c7e5f4de48d54bd4c238da759826590cc271a38bdd002819",
+  "generator_commit": "2c99b9e7715ce98aa873fb1e2257645d569893bb",
+  "first_candidate_seed": 12000000,
+  "last_accepted_seed": 12001511,
+  "infeasible_targets_resampled_uniformly": 45,
+  "maps": 100,
+  "edit_cap": 500,
+  "main_reachable": 71,
+  "side_exact": 61,
+  "solved": 56,
+  "side_mean_absolute_error": 0.75
+}

@@ -1,5 +1,6 @@
 """Plot quest accuracy for the model selected in the repository's .env."""
 
+import argparse
 import json
 import shlex
 from pathlib import Path
@@ -56,9 +57,9 @@ def read_accuracy(input_dir, map_ids):
     return main_hits, side_hits
 
 
-def plot_accuracy(path, label, total, main_hits, side_hits):
+def plot_accuracy(path, label, split, total, main_hits, side_hits):
     fig, axes = plt.subplots(1, 2, figsize=(7, 3.8), sharey=True, layout="constrained")
-    fig.suptitle(f"{label} quest accuracy on {total} held-out maps")
+    fig.suptitle(f"{label} quest accuracy on {total} {split} maps")
     for ax, title, hits, color in zip(
         axes, ("Main quest reachable", "Exact side-quest count"),
         (main_hits, side_hits), ("#276a9a", "#25836c"),
@@ -70,29 +71,36 @@ def plot_accuracy(path, label, total, main_hits, side_hits):
         ax.set(xticks=[], ylim=(0, 114), yticks=range(0, 101, 25))
         ax.grid(axis="y", alpha=0.25)
         ax.set_axisbelow(True)
-    axes[0].set_ylabel("Held-out maps (%)")
+    axes[0].set_ylabel("Maps (%)")
     path.parent.mkdir(parents=True, exist_ok=True)
     fig.savefig(path, dpi=180)
     plt.close(fig)
 
 
 def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--split", choices=("validation", "test"), default="validation")
+    args = parser.parse_args()
+
     model = read_model_name(REPO_ROOT / ".env")
     input_folder, output_folder, label = MODEL_FOLDERS[model]
-    map_ids = json.loads((REPO_ROOT / "eval_maps.json").read_text(encoding="utf-8"))["eval_map_ids"]
+    split_dir = EVALUATION_DIR / args.split
+    manifest_dir = REPO_ROOT if args.split == "validation" else split_dir
+    manifest = manifest_dir / "eval_maps.json"
+    map_ids = json.loads(manifest.read_text(encoding="utf-8"))["eval_map_ids"]
     if not map_ids or len(map_ids) != len(set(map_ids)):
-        raise ValueError("eval_maps.json must contain a nonempty list of unique map IDs")
+        raise ValueError(f"{manifest} must contain a nonempty list of unique map IDs")
 
-    input_dir = EVALUATION_DIR / input_folder
+    input_dir = split_dir / input_folder
     if model == "brute" and not any((input_dir / f"{map_id}.json").is_file() for map_id in map_ids):
-        brute_maps = EVALUATION_DIR / "maps/brute_force_output_maps"
+        brute_maps = split_dir / "maps/brute_force_output_maps"
         if any((brute_maps / f"{map_id}.json").is_file() for map_id in map_ids):
             input_dir = brute_maps
 
     main_hits, side_hits = read_accuracy(input_dir, map_ids)
-    plot_path = EVALUATION_DIR / output_folder / "main_and_sidequest_accuracy.png"
+    plot_path = split_dir / output_folder / "main_and_sidequest_accuracy.png"
     total = len(map_ids)
-    plot_accuracy(plot_path, label, total, main_hits, side_hits)
+    plot_accuracy(plot_path, label, args.split, total, main_hits, side_hits)
 
     print(f"Main quest accuracy: {main_hits}/{total} ({main_hits / total:.1%})")
     print(f"Side-quest accuracy: {side_hits}/{total} ({side_hits / total:.1%})")

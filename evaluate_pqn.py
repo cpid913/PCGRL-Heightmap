@@ -200,7 +200,7 @@ class EvalArgs:
     maps_dir: str = ""
     """evaluate on every map in this folder (relative to the repo, or absolute) instead of the run's
     eval_maps.json split, e.g. --maps-dir maps_hard. TensorBoard output goes to eval_offline/<folder name>/"""
-    save_maps_dir: str = "final_evaluation/maps/pqn_maps"
+    save_maps_dir: str = "final_evaluation/validation/maps/pqn_output_maps"
     """with --model: write each edited map as <id>.json here (same format as
     ppo_checkpoint/evaluation/validation_best_maps). Relative to the repo, or absolute. Empty to skip."""
 
