@@ -37,7 +37,7 @@ class Args:
     """write each edited map as <id>.json here, relative to the repo or absolute. Empty to skip."""
 
 
-def greedy_episode(env, map_idx, rng):
+def greedy_episode(env, map_idx, rng, *, collect_result=True):
     env.reset(options={"map_idx": map_idx})
     total = 0.0
     raise_edits = lower_edits = 0
@@ -50,11 +50,14 @@ def greedy_episode(env, map_idx, rng):
         best = rng.choice(np.flatnonzero(rewards == rewards.max()))
         _, reward, terminated, truncated, info = env.step(int(best))
         total += reward
-        if best < 256:
-            raise_edits += 1
-        else:
-            lower_edits += 1
+        if collect_result:
+            if best < 256:
+                raise_edits += 1
+            else:
+                lower_edits += 1
         if terminated or truncated:
+            if not collect_result:
+                return terminated, env.t, total, info, None
             visited = floodfill_stop(env.current_heightmap, env.spawn, env.main_quest)
             # Same keys as evaluate_pqn.evaluate(), so save_maps can write it
             result = {

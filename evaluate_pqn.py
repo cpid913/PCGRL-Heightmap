@@ -44,6 +44,13 @@ def masked_q(q_values, mask):
     return q_values.masked_fill(~mask, float("-inf"))
 
 
+def greedy_actions(q_network, observations, device):
+    with torch.no_grad():
+        obs = torch.from_numpy(observations).to(device)
+        q_values = masked_q(q_network(obs), valid_action_mask(obs))
+        return torch.argmax(q_values, dim=1).cpu().numpy()
+
+
 class RandomPolicy(torch.nn.Module):
     """Uniform random baseline that plugs into evaluate() in place of the Q-network.
     It returns random scores, so after masked_q + argmax the action is uniform over the *valid* actions
@@ -96,10 +103,7 @@ def evaluate(q_network, eval_maps, device):
     was_training = q_network.training
     q_network.eval()
     while active:
-        with torch.no_grad():
-            obs_t = torch.from_numpy(obs[active]).to(device)
-            q_values = masked_q(q_network(obs_t), valid_action_mask(obs_t))
-            actions = torch.argmax(q_values, dim=1).cpu().numpy()
+        actions = greedy_actions(q_network, obs[active], device)
         still_active = []
         for i, action in zip(active, actions):
             env = envs[i]
