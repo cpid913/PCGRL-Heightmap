@@ -11,6 +11,7 @@ _pycache_/
 *.pywz
 *.pyzw
 *.pyz
+exploration/
 runs_old/
 maps_edited/
 runs_old2/

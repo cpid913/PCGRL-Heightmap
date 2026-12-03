@@ -1,5 +1,6 @@
 # docs and experiment results can be found at https://docs.cleanrl.dev/rl-algorithms/ppo/#ppopy
 # Copied from CleanRL's ppo.py (untouched copy in cleanrl_ppo_original.py). Changes for the heightmap are marked "heightmap:".
+import csv
 import os
 import random
 import time
@@ -15,7 +16,7 @@ from torch.distributions.categorical import Categorical
 from torch.utils.tensorboard import SummaryWriter
 
 # heightmap: our environment instead of a registered gym one
-from heightmap_env import HeightmapEnv, load_split
+from heightmap_env import PPO_MAPS_FOLDER, HeightmapEnv, load_maps, split_maps
 
 
 @dataclass
@@ -40,13 +41,13 @@ class Args:
     # Algorithm specific arguments
     env_id: str = "Heightmap-v0"  # heightmap: only used in the run name
     """the id of the environment"""
-    total_timesteps: int = 1_000_000
+    total_timesteps: int = 500000
     """total timesteps of the experiments"""
-    learning_rate: float = 3e-4  # heightmap
+    learning_rate: float = 2.5e-4
     """the learning rate of the optimizer"""
-    num_envs: int = 8
+    num_envs: int = 4
     """the number of parallel game environments"""
-    num_steps: int = 256
+    num_steps: int = 128
     """the number of steps to run in each environment per policy rollout"""
     anneal_lr: bool = True
     """Toggle learning rate annealing for policy and value networks"""
@@ -56,7 +57,7 @@ class Args:
     """the lambda for the general advantage estimation"""
     num_minibatches: int = 4
     """the number of mini-batches"""
-    update_epochs: int = 10  # heightmap: few maps, so squeeze more out of each rollout
+    update_epochs: int = 4
     """the K epochs to update the policy"""
     norm_adv: bool = True
     """Toggles advantages normalization"""
@@ -64,7 +65,7 @@ class Args:
     """the surrogate clipping coefficient"""
     clip_vloss: bool = True
     """Toggles whether or not to use a clipped loss for the value function, as per the paper."""
-    ent_coef: float = 0.02  # heightmap: a bit more exploration over 512 actions
+    ent_coef: float = 0.01
     """coefficient of the entropy"""
     vf_coef: float = 0.5
     """coefficient of the value function"""
@@ -74,10 +75,12 @@ class Args:
     """the target KL divergence threshold"""
 
     # heightmap: where the maps live and how often to try the test maps
-    maps_folder: str = "maps"
+    maps_folder: str = PPO_MAPS_FOLDER
     """folder with the numbered map json files"""
-    eval_every: int = 50_000
-    """run the test maps every this many steps and keep the best model"""
+    eval_every: int = 5_000
+    """evaluate at step 0 and the first rollout boundary at or after each interval"""
+    checkpoint_every: int = 100_000
+    """save and evaluate a checkpoint at the first rollout boundary at or after each interval"""
 
     # to be filled in runtime
     batch_size: int = 0
@@ -89,9 +92,9 @@ class Args:
 
 
 # heightmap: build our env from the training maps; there is nothing to record on video
-def make_env(train_records):
+def make_env(train_records, env_class=HeightmapEnv):
     def thunk():
-        env = HeightmapEnv(train_records)
+        env = env_class(train_records)
         env = gym.wrappers.RecordEpisodeStatistics(env)
         return env
 
@@ -152,33 +155,159 @@ class Agent(nn.Module):
 # heightmap: play one map with the most likely legal edit each step, no sampling
 def play_map_greedily(agent, env, device):
     observation, info = env.reset()
+    episodic_return = 0.0
     finished = False
+    terminated = False
     while not finished:
         with torch.no_grad():
             observation_tensor = torch.Tensor(observation).unsqueeze(0).to(device)
             mask_tensor = torch.tensor(info["action_mask"]).unsqueeze(0).to(device)
             action = agent.masked_logits(observation_tensor, mask_tensor).argmax(dim=1).item()
-        observation, _, terminated, truncated, info = env.step(action)
+        observation, reward, terminated, truncated, info = env.step(action)
+        episodic_return += reward
         finished = terminated or truncated
-    return info
+    # Same fields pqn.evaluate records for one map
+    return {
+        "map_id": info["map_id"],
+        "return": episodic_return,
+        "length": info["edits_made"],
+        "raise_edits": info["raise_edits"],
+        "lower_edits": info["lower_edits"],
+        "terminated": bool(terminated),
+        "main_reachable": bool(info["main_reached"]),
+        "side_reached": info["side_count"],
+        "side_target": info["requested_side_count"],
+        "side_error": info["side_count"] - info["requested_side_count"],
+    }
 
 
-# heightmap: fraction of test maps the agent solves
-def evaluate_on_test_maps(agent, test_records, device):
-    env = HeightmapEnv(test_records, fixed_order=True)
-    solved = 0
-    for _ in test_records:
-        final_info = play_map_greedily(agent, env, device)
-        solved += final_info["success"]
-    return solved / len(test_records)
+# heightmap: one greedy episode on every map in the list
+def evaluate_maps(agent, records, device, env_class=HeightmapEnv):
+    was_training = agent.training
+    agent.eval()
+    env = env_class(records, fixed_order=True)
+    results = [play_map_greedily(agent, env, device) for _ in records]
+    agent.train(was_training)
+    return results
 
 
-if __name__ == "__main__":
-    args = tyro.cli(Args)
+# heightmap: same summary pqn.py prints after its held-out eval
+def score_eval(results):
+    scores = {
+        "success_rate": float(np.mean([r["terminated"] for r in results])),
+        "main_success_rate": float(np.mean([r["main_reachable"] for r in results])),
+        "side_success_rate": float(np.mean([r["side_error"] == 0 for r in results])),
+        "side_mae": float(np.mean([abs(r["side_error"]) for r in results])),
+        "mean_return": float(np.mean([r["return"] for r in results])),
+        "mean_length": float(np.mean([r["length"] for r in results])),
+        "raise_edits": sum(r["raise_edits"] for r in results),
+        "lower_edits": sum(r["lower_edits"] for r in results),
+    }
+    failed = [r for r in results if not r["terminated"]]
+    if failed:
+        errors = np.array([r["side_error"] for r in failed])
+        scores["failed_side_abs_error"] = float(np.abs(errors).mean())
+        scores["failed_side_signed_error"] = float(errors.mean())
+    return scores
+
+
+def format_eval(results, scores, split="held-out"):
+    return (
+        f"EVAL on {len(results)} {split} maps: success_rate={scores['success_rate']:.2%}, "
+        f"main_success_rate={scores['main_success_rate']:.2%}, side_success_rate={scores['side_success_rate']:.2%}, "
+        f"side_mae={scores['side_mae']:.2f}, mean_return={scores['mean_return']:.2f}, "
+        f"mean_length={scores['mean_length']:.1f}, raise_edits={scores['raise_edits']}, lower_edits={scores['lower_edits']}"
+    )
+
+
+# heightmap: one row per test-map check, same columns as the eval print plus the failed-map side errors
+EVAL_CSV_COLUMNS = [
+    "step",
+    "success_rate",
+    "main_success_rate",
+    "side_success_rate",
+    "side_mae",
+    "mean_return",
+    "mean_length",
+    "failed_side_abs_error",
+    "failed_side_signed_error",
+    "raise_edits",
+    "lower_edits",
+]
+
+
+def append_eval_csv(path, step, scores):
+    new_file = not os.path.exists(path)
+    with open(path, "a", newline="", encoding="utf-8") as f:
+        out = csv.writer(f)
+        if new_file:
+            out.writerow(EVAL_CSV_COLUMNS)
+        row = [step]
+        for name in EVAL_CSV_COLUMNS[1:]:
+            if name not in scores:
+                row.append("")
+                continue
+            value = scores[name]
+            if name.endswith("success_rate"):
+                row.append(f"{value * 100:.2f}")
+            elif name == "mean_length":
+                row.append(f"{value:.1f}")
+            elif name in ("raise_edits", "lower_edits"):
+                row.append(value)
+            else:
+                row.append(f"{value:.2f}")
+        out.writerow(row)
+
+
+def evaluate_and_log(
+    agent, train_records, test_records, device, writer, run_name, step, best_test_success, env_class=HeightmapEnv
+):
+    """Record both splits and retain the checkpoint with the highest held-out success."""
+    for split, records, csv_name, chart_prefix in (
+        ("held-out", test_records, "test_evals.csv", "eval"),
+        ("train", train_records, "train_evals.csv", "train_eval"),
+    ):
+        results = evaluate_maps(agent, records, device, env_class)
+        scores = score_eval(results)
+        for name, value in scores.items():
+            writer.add_scalar(f"{chart_prefix}/{name}", value, step)
+        print(f"global_step={step}, {format_eval(results, scores, split)}")
+        append_eval_csv(f"runs/{run_name}/{csv_name}", step, scores)
+        if split == "held-out":
+            writer.add_scalar("charts/test_success", scores["success_rate"], step)
+            if scores["success_rate"] > best_test_success:
+                best_test_success = scores["success_rate"]
+                torch.save(agent.state_dict(), f"runs/{run_name}/agent.pt")
+                print(f"saved runs/{run_name}/agent.pt")
+    writer.flush()
+    return best_test_success
+
+
+# heightmap: folder name is "run 1 2026-11-15 19-19", next free number and the local start time
+def next_run_name():
+    os.makedirs("runs", exist_ok=True)
+    used = []
+    for name in os.listdir("runs"):
+        parts = name.split(" ")
+        if len(parts) >= 2 and parts[0] == "run" and parts[1].isdigit():
+            used.append(int(parts[1]))
+    number = max(used, default=0) + 1
+    started = time.strftime("%Y-%m-%d %H-%M")
+    return f"run {number} {started}"
+
+
+def main(agent_class=Agent, defaults=None, run_label="", env_class=HeightmapEnv):
+    args = tyro.cli(Args, default=defaults)
+    if args.eval_every <= 0:
+        raise ValueError("eval_every must be positive")
+    if args.checkpoint_every <= 0:
+        raise ValueError("checkpoint_every must be positive")
     args.batch_size = int(args.num_envs * args.num_steps)
     args.minibatch_size = int(args.batch_size // args.num_minibatches)
     args.num_iterations = args.total_timesteps // args.batch_size
-    run_name = f"{args.env_id}__{args.exp_name}__{args.seed}__{int(time.time())}"
+    run_name = next_run_name()  # heightmap
+    if run_label:
+        run_name = f"{run_name} {run_label}"
     if args.track:
         import wandb
 
@@ -205,20 +334,22 @@ if __name__ == "__main__":
 
     device = torch.device("cuda" if torch.cuda.is_available() and args.cuda else "cpu")
 
-    # heightmap: load the train and test maps
-    train_records = load_split(args.maps_folder, "train")
-    test_records = load_split(args.maps_folder, "test")
-    print(f"{len(train_records)} train maps, {len(test_records)} test maps")
+    # heightmap: fixed held-out IDs shared with Peini; the seed only affects training.
+    records = load_maps(args.maps_folder)
+    train_records, test_records = split_maps(records)
+    test_ids = ", ".join(str(record["id"]) for record in test_records)
+    print(f"{len(train_records)} train maps, {len(test_records)} test maps: {test_ids}")
+    writer.add_text("eval_map_ids", test_ids)
 
     # env setup
     # heightmap: SAME_STEP reset matches the older gym behavior this file was written for
     envs = gym.vector.SyncVectorEnv(
-        [make_env(train_records) for i in range(args.num_envs)],
+        [make_env(train_records, env_class) for i in range(args.num_envs)],
         autoreset_mode=gym.vector.AutoresetMode.SAME_STEP,
     )
     assert isinstance(envs.single_action_space, gym.spaces.Discrete), "only discrete action space is supported"
 
-    agent = Agent(envs).to(device)
+    agent = agent_class(envs).to(device)
     optimizer = optim.Adam(agent.parameters(), lr=args.learning_rate, eps=1e-5)
 
     # ALGO Logic: Storage setup
@@ -238,9 +369,12 @@ if __name__ == "__main__":
     next_obs = torch.Tensor(next_obs).to(device)
     next_done = torch.zeros(args.num_envs).to(device)
     next_action_mask = torch.tensor(infos["action_mask"]).to(device)  # heightmap
-    # heightmap: test-map bookkeeping
-    best_test_success = -1.0
-    last_eval_step = 0
+    # Log the untrained policy before any rollout collection or optimizer update.
+    best_test_success = evaluate_and_log(
+        agent, train_records, test_records, device, writer, run_name, global_step, -1.0, env_class
+    )
+    next_eval_step = args.eval_every
+    next_checkpoint_step = args.checkpoint_every
 
     for iteration in range(1, args.num_iterations + 1):
         # Annealing the rate if instructed to do so.
@@ -377,16 +511,28 @@ if __name__ == "__main__":
         print("SPS:", int(global_step / (time.time() - start_time)))
         writer.add_scalar("charts/SPS", int(global_step / (time.time() - start_time)), global_step)
 
-        # heightmap: try the test maps now and then, keep the model that solves the most
-        if global_step - last_eval_step >= args.eval_every or iteration == args.num_iterations:
-            last_eval_step = global_step
-            test_success = evaluate_on_test_maps(agent, test_records, device)
-            writer.add_scalar("charts/test_success", test_success, global_step)
-            print(f"global_step={global_step}, test_success={test_success:.2f}")
-            if test_success > best_test_success:
-                best_test_success = test_success
-                torch.save(agent.state_dict(), f"runs/{run_name}/agent.pt")
-                print(f"saved runs/{run_name}/agent.pt")
+        checkpoint_due = global_step >= next_checkpoint_step
+        final_rollout = iteration == args.num_iterations
+        if checkpoint_due:
+            checkpoint_path = f"runs/{run_name}/agent_step_{global_step}.pt"
+            torch.save(agent.state_dict(), checkpoint_path)
+            print(f"saved {checkpoint_path}")
+            next_checkpoint_step = (global_step // args.checkpoint_every + 1) * args.checkpoint_every
+        if final_rollout:
+            final_path = f"runs/{run_name}/agent_final.pt"
+            torch.save(agent.state_dict(), final_path)
+            print(f"saved {final_path} at step {global_step}")
+
+        # Evaluate the policy after updates and whenever a checkpoint is saved.
+        if global_step >= next_eval_step or checkpoint_due or final_rollout:
+            best_test_success = evaluate_and_log(
+                agent, train_records, test_records, device, writer, run_name, global_step, best_test_success, env_class
+            )
+            next_eval_step = (global_step // args.eval_every + 1) * args.eval_every
 
     envs.close()
     writer.close()
+
+
+if __name__ == "__main__":
+    main()
