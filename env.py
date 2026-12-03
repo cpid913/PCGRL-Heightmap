@@ -75,7 +75,7 @@ Used Claude for debugging
 class PQNEnv(gym.Env):
     metadata = {"render_modes": []}
 
-    def __init__(self, maps, max_steps=200, augment=False, resample_demand=False):
+    def __init__(self, maps, max_steps=500, augment=False, resample_demand=False):
         super().__init__()
         self.maps = maps
         # Training-time augmentation (leave both off for evaluation so eval maps are seen as saved):

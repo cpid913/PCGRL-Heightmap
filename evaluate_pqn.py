@@ -57,12 +57,13 @@ class RandomPolicy(torch.nn.Module):
         return torch.rand((obs.shape[0], self.num_actions), generator=self.generator).to(obs.device)
 
 
-def load_pqn_maps():
+def load_pqn_maps(folder="maps"):
     """The maps in the format PQNEnv expects. Reuses map_browser.load_maps and adds the two keys
-    the env needs: 'heightmap' (the map's terrain) and 'main_reached' (main quest reachable at the start)."""
+    the env needs: 'heightmap' (the map's terrain) and 'main_reached' (main quest reachable at the start).
+    folder: relative to the repo, or an absolute path."""
     from map_browser import load_maps
     maps = []
-    for item in load_maps():
+    for item in load_maps(folder):
         m = dict(item)
         m["heightmap"] = item["edited_heightmap"]  # for maps/ this is just the map's heightmap
         m["main_reached"] = m["main_quest"] in floodfill_stop(m["heightmap"], m["spawn"], m["main_quest"])
@@ -183,6 +184,9 @@ class EvalArgs:
     """evaluate a uniform random policy (over valid actions) on this run's eval maps instead of a model"""
     random_episodes: int = 10
     """with --random: how many episodes per eval map (each with its own seed); results are averaged"""
+    maps_dir: str = ""
+    """evaluate on every map in this folder (relative to the repo, or absolute) instead of the run's
+    eval_maps.json split, e.g. --maps-dir maps_hard. TensorBoard output goes to eval_offline/<folder name>/"""
 
 
 def checkpoint_step(path):
@@ -190,7 +194,22 @@ def checkpoint_step(path):
     return int(match.group(1)) if match else None
 
 
+def offline_dir(args, *parts):
+    """Where TensorBoard output goes: runs/<run>/eval_offline[/<maps folder>]/<parts>.
+    With --maps-dir the folder name is added so those results don't mix with the held-out split's."""
+    base = os.path.join(args.run_dir, "eval_offline")
+    if args.maps_dir:
+        base = os.path.join(base, os.path.basename(os.path.normpath(args.maps_dir)))
+    return os.path.join(base, *parts)
+
+
 def load_eval_maps(args):
+    if args.maps_dir:
+        maps = load_pqn_maps(args.maps_dir)
+        if not maps:
+            raise SystemExit(f"no maps found in {args.maps_dir}")
+        print(f"evaluating on all {len(maps)} maps in {args.maps_dir}")
+        return maps
     maps = load_pqn_maps()
     ids_path = os.path.join(args.run_dir, "eval_maps.json")
     if os.path.exists(ids_path):
@@ -210,6 +229,16 @@ def load_eval_maps(args):
     return split_maps(maps, seed, fraction)[1]
 
 
+def timed_evaluate(q_network, eval_maps, device, label):
+    """evaluate(), plus a printed line saying how long the pass over all eval maps took."""
+    start = time.perf_counter()
+    results = evaluate(q_network, eval_maps, device)
+    elapsed = time.perf_counter() - start
+    print(f"{label}: evaluated {len(eval_maps)} maps in {elapsed:.1f}s "
+          f"({elapsed / len(eval_maps):.2f}s per map on average)")
+    return results, elapsed
+
+
 def evaluate_single(args, q_network, eval_maps, device, SummaryWriter):
     """--model: evaluate one saved file (e.g. best_model.pt) and print per-map results plus the summary.
     TensorBoard output goes to runs/<run>/eval_offline/<file name>, so it doesn't mix with checkpoint evals."""
@@ -222,12 +251,12 @@ def evaluate_single(args, q_network, eval_maps, device, SummaryWriter):
         with open(info_path, encoding="utf-8") as f:
             step = json.load(f).get("step") or 0
         print(f"{args.model} is from training step {step}")
-    results = evaluate(q_network, eval_maps, device)
+    results, _ = timed_evaluate(q_network, eval_maps, device, args.model)
     for r in results:
         print(f"  map {r['map_id']}: terminated={r['terminated']}, main_reachable={r['main_reachable']}, "
               f"side {r['side_reached']}/{r['side_target']}, length={r['length']}, return={r['return']:.2f}, "
               f"added={r['height_added']}, removed={r['height_removed']}")
-    writer = SummaryWriter(os.path.join(args.run_dir, "eval_offline", os.path.splitext(os.path.basename(args.model))[0]))
+    writer = SummaryWriter(offline_dir(args, os.path.splitext(os.path.basename(args.model))[0]))
     log_eval(writer, results, step, per_map=True)
     writer.close()
 
@@ -236,14 +265,17 @@ def evaluate_random(args, eval_maps, device, SummaryWriter):
     """--random: uniform random baseline on the same held-out maps as the run. Plays args.random_episodes
     episodes per map (seed = episode index), prints each episode's summary, then the average over all of them.
     TensorBoard output goes to runs/<run>/eval_offline/random (x axis = episode index)."""
-    writer = SummaryWriter(os.path.join(args.run_dir, "eval_offline", "random"))
+    writer = SummaryWriter(offline_dir(args, "random"))
     all_results = []
+    total_time = 0.0
     for episode in range(args.random_episodes):
-        results = evaluate(RandomPolicy(seed=episode), eval_maps, device)
+        results, elapsed = timed_evaluate(RandomPolicy(seed=episode), eval_maps, device, f"random episode {episode}")
+        total_time += elapsed
         log_eval(writer, results, episode)
         all_results.extend(results)
     writer.close()
-    print(f"\nRANDOM BASELINE, averaged over {args.random_episodes} episodes x {len(eval_maps)} maps:")
+    print(f"\nRANDOM BASELINE, averaged over {args.random_episodes} episodes x {len(eval_maps)} maps "
+          f"(total eval time {total_time:.1f}s):")
     print(f"  success_rate={np.mean([r['terminated'] for r in all_results]):.2%}, "
           f"main_success_rate={np.mean([r['main_reachable'] for r in all_results]):.2%}, "
           f"side_success_rate={np.mean([r['side_error'] == 0 for r in all_results]):.2%}, "
@@ -272,7 +304,7 @@ def main(args):
         evaluate_single(args, q_network, eval_maps, device, SummaryWriter)
         return
 
-    writer = SummaryWriter(os.path.join(args.run_dir, "eval_offline"))
+    writer = SummaryWriter(offline_dir(args))
     final_path = os.path.join(args.run_dir, "model.pt")
 
     done_steps = set()
@@ -286,7 +318,8 @@ def main(args):
             except Exception as e:  # e.g. the file is still being written; retry next poll
                 print(f"could not load {path} yet ({e})")
                 continue
-            log_eval(writer, evaluate(q_network, eval_maps, device), step)
+            results, _ = timed_evaluate(q_network, eval_maps, device, f"checkpoint step {step}")
+            log_eval(writer, results, step)
             writer.flush()
             done_steps.add(step)
 
@@ -297,7 +330,8 @@ def main(args):
     if not done_steps and os.path.exists(final_path):
         # Older runs saved only the final model
         q_network.load_state_dict(torch.load(final_path, map_location=device))
-        log_eval(writer, evaluate(q_network, eval_maps, device), 0, per_map=True)
+        results, _ = timed_evaluate(q_network, eval_maps, device, "model.pt")
+        log_eval(writer, results, 0, per_map=True)
     elif not done_steps:
         print(f"no checkpoints or model.pt found in {args.run_dir}")
     writer.close()

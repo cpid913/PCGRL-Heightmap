@@ -5,27 +5,28 @@ At every step, try all 512 actions (raise/lower each of the 256 cells) on a copy
 the one with the largest immediate reward. Stops when the task is solved or max_steps is reached.
 The per-cell edit limit is turned off.
 
-    python greedy_search.py runs/<run_name>     # uses that run's eval maps
+    python greedy_search.py --maps-dir <folder> --eval-maps <file>      # only those maps from <folder>
+    python greedy_search.py --maps-dir <folder>                         # every map in <folder>
 """
 import copy
+import json
+import time
 from dataclasses import dataclass
-from types import SimpleNamespace
 
 import numpy as np
 import tyro
 
 import env as env_module
 from env import PQNEnv
-from evaluate_pqn import load_eval_maps
-
-# No edit limit: step() only locks a cell once its edit count reaches this
-env_module.MAX_EDITS_PER_CELL = 10**9
+from evaluate_pqn import load_pqn_maps
 
 
 @dataclass
 class Args:
-    run_dir: tyro.conf.Positional[str]
-    """run folder whose eval_maps.json picks the eval maps"""
+    maps_dir: str = "maps"
+    """folder of map files (1.json, 2.json, ...), relative to the repo or an absolute path"""
+    eval_maps: str = ""
+    """eval_maps.json whose eval_map_ids pick which maps to play; leave out to play every map in maps_dir"""
     seed: int = 0
     """seed for breaking ties between equally good actions"""
 
@@ -46,18 +47,42 @@ def greedy_episode(env, map_idx, rng):
             return terminated, env.t, total, info
 
 
+def load_maps(maps_dir, eval_maps_path):
+    """The maps in maps_dir, keeping only the ids listed in eval_maps_path (in that file's order) if given."""
+    maps = load_pqn_maps(maps_dir)
+    if not maps:
+        raise SystemExit(f"no maps found in {maps_dir}")
+    if not eval_maps_path:
+        print(f"playing all {len(maps)} maps in {maps_dir}")
+        return maps
+    with open(eval_maps_path, encoding="utf-8") as f:
+        ids = json.load(f)["eval_map_ids"]
+    by_id = {m["id"]: m for m in maps}
+    missing = [i for i in ids if i not in by_id]
+    if missing:
+        raise SystemExit(f"{eval_maps_path} lists map ids not found in {maps_dir}: {missing}")
+    print(f"playing {len(ids)} eval maps from {maps_dir} listed in {eval_maps_path}")
+    return [by_id[i] for i in ids]
+
+
 def main(args):
-    # seed/eval_fraction are only used if the run has no eval_maps.json
-    eval_maps = load_eval_maps(SimpleNamespace(run_dir=args.run_dir, seed=1, eval_fraction=0.2))
+    eval_maps = load_maps(args.maps_dir, args.eval_maps)
     env = PQNEnv(eval_maps)
     rng = np.random.default_rng(args.seed)
     solved = 0
+    total_start = time.perf_counter()
     for i, m in enumerate(eval_maps):
+        map_start = time.perf_counter()
         terminated, length, ret, info = greedy_episode(env, i, rng)
+        map_time = time.perf_counter() - map_start
         solved += terminated
         print(f"map {m['id']}: solved={terminated}, steps={length}, return={ret:.2f}, "
-              f"main_reachable={info['main_reachable']}, side {info['side_reached']}/{info['side_target']}")
+              f"main_reachable={info['main_reachable']}, side {info['side_reached']}/{info['side_target']}, "
+              f"time={map_time:.1f}s")
+    total_time = time.perf_counter() - total_start
     print(f"solved {solved}/{len(eval_maps)} ({solved / len(eval_maps):.2%})")
+    print(f"total time {total_time:.1f}s ({total_time / 60:.1f} min), "
+          f"{total_time / len(eval_maps):.1f}s per map on average")
 
 
 if __name__ == "__main__":
