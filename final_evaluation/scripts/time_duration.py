@@ -193,7 +193,8 @@ def save_comparison(map_ids):
 
 
 def plot_runtime_boxplot(series, left, right, *, labels=LABELS, annotate=True,
-                         filename="runtime_boxplot_annotated.png"):
+                         filename="runtime_boxplot_annotated.png", middle_legend=None):
+    # middle_legend: show the "Middle 50%" legend entry; by default only on the annotated plot
     import matplotlib
 
     matplotlib.use("Agg")
@@ -253,6 +254,7 @@ def plot_runtime_boxplot(series, left, right, *, labels=LABELS, annotate=True,
             ax.annotate(f"{label}\n{value:.3g} s", xy=(value, y), xytext=offset,
                         textcoords="offset points", ha=alignment, va="center", fontsize=9,
                         arrowprops={"arrowstyle": "-", "color": "#59616b", "linewidth": 0.9})
+    if annotate if middle_legend is None else middle_legend:
         legend.append(Patch(facecolor="#aebac7", alpha=0.5, label="Middle 50%"))
     ax.legend(handles=legend, frameon=False, ncol=len(legend), loc="upper right")
     fig.savefig(OUTPUT / filename, dpi=180)

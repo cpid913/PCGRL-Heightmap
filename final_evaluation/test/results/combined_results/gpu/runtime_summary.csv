@@ -1,0 +1,4 @@
+method,map_count,mean_seconds,median_seconds,total_seconds
+ppo,100,0.176000,0.164449,17.599991
+pqn,100,0.210217,0.269080,21.021717
+greedy,100,3.024886,0.195967,302.488589
