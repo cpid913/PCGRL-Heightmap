@@ -8,6 +8,7 @@ Used two ways:
        python evaluate_pqn.py runs/<run_name>             # evaluate all checkpoints so far
        python evaluate_pqn.py runs/<run_name> --watch     # keep evaluating new checkpoints until training ends
        python evaluate_pqn.py runs/<run_name> --model best_model.pt   # evaluate one saved model (per-map results)
+                                                                       # and save the edited maps as JSON (--save-maps-dir)
        python evaluate_pqn.py runs/<run_name> --random    # uniform random baseline on the same eval maps
      Results are printed and logged to TensorBoard under runs/<run_name>/eval_offline.
 """
@@ -88,6 +89,8 @@ def evaluate(q_network, eval_maps, device):
     obs = np.stack([env.reset(options={"map_idx": i})[0] for i, env in enumerate(envs)])
     returns = [0.0] * len(envs)
     lengths = [0] * len(envs)
+    raise_edits = [0] * len(envs)  # actions 0-255
+    lower_edits = [0] * len(envs)  # actions 256-511
     results = [None] * len(envs)
     active = list(range(len(envs)))  # maps whose episode is still running
     was_training = q_network.training
@@ -103,10 +106,15 @@ def evaluate(q_network, eval_maps, device):
             obs[i], reward, terminated, truncated, info = env.step(int(action))
             returns[i] += reward
             lengths[i] += 1
+            if action < 256:
+                raise_edits[i] += 1
+            else:
+                lower_edits[i] += 1
             if not (terminated or truncated):
                 still_active.append(i)
                 continue
             # Final state of the episode
+            visited = floodfill_stop(env.current_heightmap, env.spawn, env.main_quest)
             results[i] = {
                 "map_id": eval_maps[i]["id"],
                 "return": returns[i],
@@ -115,6 +123,10 @@ def evaluate(q_network, eval_maps, device):
                 "main_reachable": info["main_reachable"],
                 "side_reached": info["side_reached"],
                 "side_target": info["side_target"],
+                # Same reachability as env.step: side quests in floodfill_stop from spawn
+                "reachable_side_quests": [list(map(int, s)) for s in env.side_quests if s in visited],
+                "raise_edits": raise_edits[i],
+                "lower_edits": lower_edits[i],
                 # signed: > 0 means too many side quests reachable, < 0 means too few
                 "side_error": info["side_reached"] - info["side_target"],
                 # How much the map was edited: initial vs final heightmap
@@ -125,6 +137,7 @@ def evaluate(q_network, eval_maps, device):
                 "height_removed": int(np.clip(env.initial_heightmap.astype(int) - env.current_heightmap.astype(int), 0, None).sum()),
                 # The edited map itself, for view_policy.py
                 "final_heightmap": env.current_heightmap.copy(),
+                "initial_heightmap": env.initial_heightmap.copy(),
             }
         active = still_active
     q_network.train(was_training)
@@ -187,6 +200,9 @@ class EvalArgs:
     maps_dir: str = ""
     """evaluate on every map in this folder (relative to the repo, or absolute) instead of the run's
     eval_maps.json split, e.g. --maps-dir maps_hard. TensorBoard output goes to eval_offline/<folder name>/"""
+    save_maps_dir: str = "final_evaluation/maps/pqn_maps"
+    """with --model: write each edited map as <id>.json here (same format as
+    ppo_checkpoint/evaluation/validation_best_maps). Relative to the repo, or absolute. Empty to skip."""
 
 
 def checkpoint_step(path):
@@ -239,6 +255,35 @@ def timed_evaluate(q_network, eval_maps, device, label):
     return results, elapsed
 
 
+def save_maps(results, eval_maps, folder):
+    """Write one <id>.json per evaluated map, in the format of ppo_checkpoint/evaluation/validation_best_maps:
+    heightmap is the agent's edited map, original_heightmap the map it started from."""
+    if not os.path.isabs(folder):
+        folder = os.path.join(os.path.dirname(os.path.abspath(__file__)), folder)
+    os.makedirs(folder, exist_ok=True)
+    for m, r in zip(eval_maps, results):
+        out = {
+            "id": int(m["id"]),
+            "seed": int(m["seed"]),
+            "spawn": [int(v) for v in m["spawn"]],
+            "main_quest": [int(v) for v in m["main_quest"]],
+            "side_quests": [[int(v) for v in s] for s in m["side_quests"]],
+            "requested_reachable": int(r["side_target"]),
+            "reachable_side_quests": r["reachable_side_quests"],
+            "reachable_side_count": len(r["reachable_side_quests"]),
+            "main_reachable": bool(r["main_reachable"]),
+            "solved": bool(r["terminated"]),
+            "edits": int(r["length"]),
+            "raise_edits": int(r["raise_edits"]),
+            "lower_edits": int(r["lower_edits"]),
+            "heightmap": r["final_heightmap"].astype(int).tolist(),
+            "original_heightmap": r["initial_heightmap"].astype(int).tolist(),
+        }
+        with open(os.path.join(folder, f"{out['id']}.json"), "w", encoding="utf-8") as f:
+            json.dump(out, f, indent=2)
+    print(f"saved {len(results)} edited maps to {folder}")
+
+
 def evaluate_single(args, q_network, eval_maps, device, SummaryWriter):
     """--model: evaluate one saved file (e.g. best_model.pt) and print per-map results plus the summary.
     TensorBoard output goes to runs/<run>/eval_offline/<file name>, so it doesn't mix with checkpoint evals."""
@@ -259,6 +304,8 @@ def evaluate_single(args, q_network, eval_maps, device, SummaryWriter):
     writer = SummaryWriter(offline_dir(args, os.path.splitext(os.path.basename(args.model))[0]))
     log_eval(writer, results, step, per_map=True)
     writer.close()
+    if args.save_maps_dir:
+        save_maps(results, eval_maps, args.save_maps_dir)
 
 
 def evaluate_random(args, eval_maps, device, SummaryWriter):
