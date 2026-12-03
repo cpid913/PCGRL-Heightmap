@@ -92,9 +92,9 @@ class Args:
 
 
 # heightmap: build our env from the training maps; there is nothing to record on video
-def make_env(train_records):
+def make_env(train_records, env_class=HeightmapEnv):
     def thunk():
-        env = HeightmapEnv(train_records)
+        env = env_class(train_records)
         env = gym.wrappers.RecordEpisodeStatistics(env)
         return env
 
@@ -182,10 +182,10 @@ def play_map_greedily(agent, env, device):
 
 
 # heightmap: one greedy episode on every map in the list
-def evaluate_maps(agent, records, device):
+def evaluate_maps(agent, records, device, env_class=HeightmapEnv):
     was_training = agent.training
     agent.eval()
-    env = HeightmapEnv(records, fixed_order=True)
+    env = env_class(records, fixed_order=True)
     results = [play_map_greedily(agent, env, device) for _ in records]
     agent.train(was_training)
     return results
@@ -259,13 +259,15 @@ def append_eval_csv(path, step, scores):
         out.writerow(row)
 
 
-def evaluate_and_log(agent, train_records, test_records, device, writer, run_name, step, best_test_success):
+def evaluate_and_log(
+    agent, train_records, test_records, device, writer, run_name, step, best_test_success, env_class=HeightmapEnv
+):
     """Record both splits and retain the checkpoint with the highest held-out success."""
     for split, records, csv_name, chart_prefix in (
         ("held-out", test_records, "test_evals.csv", "eval"),
         ("train", train_records, "train_evals.csv", "train_eval"),
     ):
-        results = evaluate_maps(agent, records, device)
+        results = evaluate_maps(agent, records, device, env_class)
         scores = score_eval(results)
         for name, value in scores.items():
             writer.add_scalar(f"{chart_prefix}/{name}", value, step)
@@ -294,8 +296,8 @@ def next_run_name():
     return f"run {number} {started}"
 
 
-if __name__ == "__main__":
-    args = tyro.cli(Args)
+def main(agent_class=Agent, defaults=None, run_label="", env_class=HeightmapEnv):
+    args = tyro.cli(Args, default=defaults)
     if args.eval_every <= 0:
         raise ValueError("eval_every must be positive")
     if args.checkpoint_every <= 0:
@@ -304,6 +306,8 @@ if __name__ == "__main__":
     args.minibatch_size = int(args.batch_size // args.num_minibatches)
     args.num_iterations = args.total_timesteps // args.batch_size
     run_name = next_run_name()  # heightmap
+    if run_label:
+        run_name = f"{run_name} {run_label}"
     if args.track:
         import wandb
 
@@ -340,12 +344,12 @@ if __name__ == "__main__":
     # env setup
     # heightmap: SAME_STEP reset matches the older gym behavior this file was written for
     envs = gym.vector.SyncVectorEnv(
-        [make_env(train_records) for i in range(args.num_envs)],
+        [make_env(train_records, env_class) for i in range(args.num_envs)],
         autoreset_mode=gym.vector.AutoresetMode.SAME_STEP,
     )
     assert isinstance(envs.single_action_space, gym.spaces.Discrete), "only discrete action space is supported"
 
-    agent = Agent(envs).to(device)
+    agent = agent_class(envs).to(device)
     optimizer = optim.Adam(agent.parameters(), lr=args.learning_rate, eps=1e-5)
 
     # ALGO Logic: Storage setup
@@ -367,7 +371,7 @@ if __name__ == "__main__":
     next_action_mask = torch.tensor(infos["action_mask"]).to(device)  # heightmap
     # Log the untrained policy before any rollout collection or optimizer update.
     best_test_success = evaluate_and_log(
-        agent, train_records, test_records, device, writer, run_name, global_step, -1.0
+        agent, train_records, test_records, device, writer, run_name, global_step, -1.0, env_class
     )
     next_eval_step = args.eval_every
     next_checkpoint_step = args.checkpoint_every
@@ -522,9 +526,13 @@ if __name__ == "__main__":
         # Evaluate the policy after updates and whenever a checkpoint is saved.
         if global_step >= next_eval_step or checkpoint_due or final_rollout:
             best_test_success = evaluate_and_log(
-                agent, train_records, test_records, device, writer, run_name, global_step, best_test_success
+                agent, train_records, test_records, device, writer, run_name, global_step, best_test_success, env_class
             )
             next_eval_step = (global_step // args.eval_every + 1) * args.eval_every
 
     envs.close()
     writer.close()
+
+
+if __name__ == "__main__":
+    main()

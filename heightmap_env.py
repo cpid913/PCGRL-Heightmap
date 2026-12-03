@@ -117,7 +117,7 @@ class HeightmapEnv(gym.Env):
         change = 1 if direction == RAISE else -1
         original_height = int(self.record["heightmap"][row, col])
         old_height = int(self.heightmap[row, col])
-        new_height = int(np.clip(old_height + change, 1, MAX_HEIGHT))
+        new_height = self._edited_height(row, col, old_height, change)
         self.heightmap[row, col] = new_height
         self.edits_made += 1
         if new_height > old_height:
@@ -146,6 +146,9 @@ class HeightmapEnv(gym.Env):
             reward += SUCCESS_BONUS
         out_of_edits = self.edits_made >= MAX_EDITS and not solved
         return self.observation(), float(reward), solved, out_of_edits, self.info()
+
+    def _edited_height(self, row, col, old_height, change):
+        return int(np.clip(old_height + change, 1, MAX_HEIGHT))
 
     def update_reachability(self):
         # Spreads out from spawn and stops at the step it reaches the main quest,

@@ -24,10 +24,13 @@ def main():
     _, test_records = split_maps(load_maps(maps_folder))
     print("test maps:", ", ".join(str(record["id"]) for record in test_records))
     state_dict = torch.load(checkpoint_path, map_location="cpu", weights_only=True)
+    checkpoint_channels = state_dict["network.0.weight"].shape[1]
     if "context.0.weight" in state_dict:
-        from ppo_train_whole_map_guided import WholeMapAgent
+        from ppo_train_whole_map import WholeMapAgent
+        from ppo_train_whole_map_restricted import EDIT_COUNT_CHANNEL, RestrictedHeightmapEnv
 
-        agent_class, env_class = WholeMapAgent, HeightmapEnv
+        agent_class = WholeMapAgent
+        env_class = RestrictedHeightmapEnv if checkpoint_channels == EDIT_COUNT_CHANNEL + 1 else HeightmapEnv
     elif state_dict["actor.0.weight"].shape[0] == 1:
         from ppo_train_only_raise import Agent as RaiseOnlyAgent, RaiseOnlyHeightmapEnv
 
@@ -35,7 +38,6 @@ def main():
     else:
         agent_class, env_class = Agent, HeightmapEnv
     env = env_class(test_records, fixed_order=True)
-    checkpoint_channels = state_dict["network.0.weight"].shape[1]
     observation_channels = env.observation_space.shape[0]
     if checkpoint_channels != observation_channels:
         raise ValueError(
