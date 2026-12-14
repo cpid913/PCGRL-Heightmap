@@ -96,7 +96,7 @@ def blurb(item):
 Same voxel columns as main.py. Unvisited blocks are shaded by height (gray),
 and the floodfill recolors the top block.
 '''
-def add_heightmap(plotter, item, font_size):
+def add_heightmap(plotter, item, font_size, *, height_reference=None):
     heightmap = item["heightmap"]
     x, y, z = heightmap.shape[0], heightmap.shape[1], int(heightmap.max())
 
@@ -118,7 +118,8 @@ def add_heightmap(plotter, item, font_size):
 
     plotter.set_background("white")
     if normal.n_cells:
-        plotter.add_mesh(normal, scalars="height", cmap="gray", show_scalar_bar=False)
+        height_range = (0, height_reference - 1) if height_reference is not None else None
+        plotter.add_mesh(normal, scalars="height", cmap="gray", clim=height_range, show_scalar_bar=False)
     if marked.n_cells:
         plotter.add_mesh(marked, color="light_coral")
 
@@ -129,7 +130,7 @@ def add_heightmap(plotter, item, font_size):
         dots.append((cell, color))
 
     # Stem up to one shared height so a marker in a hole is not hidden by a taller column
-    roof = float(heightmap.max()) + 1.6
+    roof = float(height_reference if height_reference is not None else z) + 1.6
     for (i, j), color in dots:
         plotter.add_mesh(
             pv.Line((i + 0.5, j + 0.5, float(heightmap[i, j])), (i + 0.5, j + 0.5, roof)),
@@ -144,7 +145,8 @@ def add_heightmap(plotter, item, font_size):
     spheres = cloud.glyph(geom=pv.Sphere(radius=0.42, theta_resolution=12, phi_resolution=12), scale=False, orient=False)
     plotter.add_mesh(spheres, scalars="colors", rgb=True, smooth_shading=True)
 
-    plotter.add_text(blurb(item), font_size=font_size, color="black")
+    if font_size is not None:
+        plotter.add_text(blurb(item), font_size=font_size, color="black")
 
 
 '''
