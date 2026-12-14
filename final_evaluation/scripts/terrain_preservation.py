@@ -9,8 +9,12 @@
 The initial heightmap comes from <split>/maps/original_maps. For each metric, writes a box plot of all agents side
 by side and a per-map CSV to <split>/results/combined_results/.
 
+With --common-main, only maps whose main quest is reachable in every agent's output are used (side quests are
+ignored), and the files get a "_common_main" suffix so the all-maps results are kept.
+
     python final_evaluation/scripts/terrain_preservation.py                 # test maps (default)
     python final_evaluation/scripts/terrain_preservation.py --split validation
+    python final_evaluation/scripts/terrain_preservation.py --common-main
 """
 
 import argparse
@@ -53,12 +57,15 @@ METRICS = (
 )
 
 
-def read_heightmaps(folder):
-    """{map id: heightmap array} for every <id>.json in folder."""
+def read_heightmaps(folder, main_reachable=None):
+    """{map id: heightmap array} for every <id>.json in folder. If main_reachable is a set, the ids of maps
+    whose main quest is reachable are added to it."""
     maps = {}
     for path in folder.glob("*.json"):
         data = json.loads(path.read_text(encoding="utf-8-sig"))
         maps[data["id"]] = np.array(data["heightmap"], dtype=float)
+        if main_reachable is not None and data["main_reachable"]:
+            main_reachable.add(data["id"])
     if not maps:
         raise ValueError(f"No maps found in {folder}")
     return maps
@@ -111,35 +118,48 @@ def write_csv(path, results):
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--split", choices=("validation", "test"), default="test")
+    parser.add_argument("--common-main", action="store_true",
+                        help="only use maps whose main quest is reachable for every agent")
     args = parser.parse_args()
 
     maps_dir = EVALUATION_DIR / args.split / "maps"
     initial = read_heightmaps(maps_dir / "original_maps")
 
-    agents = []  # (label, color, {map id: edited heightmap})
+    agents = []  # (label, color, folder, {map id: edited heightmap}, {ids with main quest reachable})
     for folder_name, label, color in AGENTS:
         folder = maps_dir / folder_name
         if not folder.is_dir() or not any(folder.glob("*.json")):
             print(f"Skipping {label}: no maps in {folder}")
             continue
-        agents.append((label, color, folder, read_heightmaps(folder)))
+        main_reachable = set()
+        agents.append((label, color, folder, read_heightmaps(folder, main_reachable), main_reachable))
     if not agents:
         raise ValueError(f"No agent output maps found in {maps_dir}")
+
+    suffix = title_suffix = ""
+    if args.common_main:
+        common = set.intersection(*(reachable for *_, reachable in agents))
+        if not common:
+            raise ValueError("No map has its main quest reachable for every agent")
+        agents = [(label, color, folder, {i: edited[i] for i in common}, reachable)
+                  for label, color, folder, edited, reachable in agents]
+        print(f"Main quest reachable for all of {', '.join(a[0] for a in agents)}: {len(common)} maps")
+        suffix, title_suffix = "_common_main", "\n(main quest reachable for all agents)"
 
     out_dir = EVALUATION_DIR / args.split / "results" / "combined_results"
     out_dir.mkdir(parents=True, exist_ok=True)
     for name, metric, ylabel, title, unchanged in METRICS:
         print(f"\n{title}:")
         results = []
-        for label, color, folder, edited in agents:
+        for label, color, folder, edited, _ in agents:
             values = metric_values(metric, initial, edited, folder)
             results.append((label, color, values))
             v = np.array(list(values.values()))
             print(f"  {label}: {len(v)} maps, median={np.median(v):.3f}, mean={v.mean():.3f}, "
                   f"min={v.min():.3f}, max={v.max():.3f}")
-        plot_path = out_dir / f"{name}.png"
-        csv_path = out_dir / f"{name}.csv"
-        plot_box(plot_path, results, ylabel, f"{title} on {args.split} maps", unchanged)
+        plot_path = out_dir / f"{name}{suffix}.pdf"
+        csv_path = out_dir / f"{name}{suffix}.csv"
+        plot_box(plot_path, results, ylabel, f"{title} on {args.split} maps{title_suffix}", unchanged)
         write_csv(csv_path, results)
         print(f"  Saved {plot_path}")
         print(f"  Saved {csv_path}")
