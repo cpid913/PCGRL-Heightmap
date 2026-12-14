@@ -1,0 +1,28 @@
+{
+  "greedy": {
+    "episodes": 20,
+    "full": 15,
+    "main": 15,
+    "side": 17,
+    "side_mae": 0.3,
+    "mean_edits": 243.4,
+    "raises": 2532,
+    "lowers": 2336,
+    "mean_net_change": 178.7
+  },
+  "sampled": {
+    "episodes": 200,
+    "full": 116,
+    "main": 125,
+    "side": 152,
+    "side_mae": 0.39,
+    "mean_edits": 296.44,
+    "raises": 29618,
+    "lowers": 29670,
+    "mean_net_change": 161.53
+  },
+  "maps_with_sampled_full_solve": 18,
+  "maps_with_multiple_sampled_final_maps": 20,
+  "min_distinct_final_maps": 10,
+  "max_distinct_final_maps": 10
+}

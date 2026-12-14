@@ -1,0 +1,86 @@
+split,map_id,full_solve,main_reachable,timed_out,edits,raise_edits,lower_edits,loop_start_after_edit,first_repeated_state_at_edit,cycle_length,edits_in_loop,raises_in_loop,lowers_in_loop,most_edited_tile_row_1based,most_edited_tile_col_1based,most_edited_tile_edits,cycle_moves
+old_validation,59,True,True,False,20,0,20,,,,0,0,0,14,3,2,
+old_validation,9,True,True,False,116,52,64,,,,0,0,0,12,1,6,
+old_validation,29,False,False,True,500,293,207,382,384,2,118,59,59,13,8,119,"lower (13,8) 8->7 | raise (13,8) 7->8"
+old_validation,1,False,False,True,500,221,279,155,157,2,345,173,172,4,7,346,"raise (4,7) 3->4 | lower (4,7) 4->3"
+old_validation,73,True,True,False,43,11,32,,,,0,0,0,16,15,3,
+old_validation,54,True,True,False,2,0,2,,,,0,0,0,11,7,1,
+old_validation,11,True,True,False,168,94,74,,,,0,0,0,10,1,6,
+old_validation,27,True,True,False,197,101,96,,,,0,0,0,13,1,5,
+old_validation,17,False,False,True,500,277,223,451,453,2,49,25,24,6,12,51,"raise (6,12) 5->6 | lower (6,12) 6->5"
+old_validation,64,True,True,False,31,8,23,,,,0,0,0,6,3,3,
+old_validation,62,True,True,False,199,122,77,,,,0,0,0,13,1,5,
+old_validation,88,True,True,False,135,29,106,,,,0,0,0,9,1,5,
+old_validation,91,True,True,False,187,100,87,,,,0,0,0,7,1,6,
+old_validation,14,False,False,True,500,274,226,410,412,2,90,45,45,10,5,92,"lower (10,5) 5->4 | raise (10,5) 4->5"
+old_validation,15,True,True,False,72,28,44,,,,0,0,0,10,1,5,
+old_validation,43,True,True,False,379,227,152,,,,0,0,0,13,1,6,
+old_validation,57,False,False,True,500,266,234,309,315,6,191,96,95,11,12,69,"lower (11,12) 5->4 | raise (9,13) 5->6 | raise (11,12) 4->5 | raise (8,14) 4->5 | lower (9,13) 6->5 | lower (8,14) 5->4"
+old_validation,97,True,True,False,481,292,189,,,,0,0,0,16,1,7,
+old_validation,95,True,True,False,299,133,166,,,,0,0,0,13,1,5,
+old_validation,69,True,True,False,39,4,35,,,,0,0,0,9,4,2,
+confirmation_40,1001,True,True,False,58,6,52,,,,0,0,0,16,2,3,
+confirmation_40,1002,False,False,True,500,243,257,373,375,2,127,64,63,3,4,131,"raise (3,4) 6->7 | lower (3,4) 7->6"
+confirmation_40,1003,True,True,False,2,0,2,,,,0,0,0,3,3,2,
+confirmation_40,1004,True,True,False,64,13,51,,,,0,0,0,14,3,3,
+confirmation_40,1005,True,True,False,114,45,69,,,,0,0,0,9,1,5,
+confirmation_40,1006,True,True,False,49,19,30,,,,0,0,0,16,5,5,
+confirmation_40,1007,False,False,True,500,294,206,487,489,2,13,7,6,6,9,15,"raise (6,9) 1->2 | lower (6,9) 2->1"
+confirmation_40,1008,True,True,False,291,115,176,,,,0,0,0,14,8,5,
+confirmation_40,1009,True,True,False,114,39,75,,,,0,0,0,14,3,4,
+confirmation_40,1010,True,True,False,28,0,28,,,,0,0,0,14,3,2,
+confirmation_40,1011,False,False,True,500,216,284,214,216,2,286,143,143,4,5,287,"raise (4,5) 3->4 | lower (4,5) 4->3"
+confirmation_40,1012,True,True,False,339,177,162,,,,0,0,0,10,7,9,
+confirmation_40,1013,True,True,False,296,129,167,,,,0,0,0,8,13,6,
+confirmation_40,1014,True,True,False,1,0,1,,,,0,0,0,14,4,1,
+confirmation_40,1015,True,True,False,318,158,160,,,,0,0,0,14,5,6,
+confirmation_40,1016,False,False,True,500,292,208,348,350,2,152,76,76,4,13,153,"lower (4,13) 6->5 | raise (4,13) 5->6"
+confirmation_40,1017,True,True,False,342,193,149,,,,0,0,0,16,6,7,
+confirmation_40,1018,False,True,True,500,271,229,368,370,2,132,66,66,11,13,137,"lower (11,13) 5->4 | raise (11,13) 4->5"
+confirmation_40,1019,False,True,True,500,232,268,340,342,2,160,80,80,4,14,161,"lower (4,14) 5->4 | raise (4,14) 4->5"
+confirmation_40,1020,True,True,False,2,0,2,,,,0,0,0,6,12,1,
+confirmation_40,1021,True,True,False,243,115,128,,,,0,0,0,16,2,7,
+confirmation_40,1022,True,True,False,61,15,46,,,,0,0,0,9,1,3,
+confirmation_40,1023,True,True,False,258,154,104,,,,0,0,0,16,13,6,
+confirmation_40,1024,True,True,False,24,2,22,,,,0,0,0,9,10,2,
+confirmation_40,1025,True,True,False,38,0,38,,,,0,0,0,12,7,2,
+confirmation_40,1026,True,True,False,90,31,59,,,,0,0,0,12,1,4,
+confirmation_40,1027,True,True,False,13,2,11,,,,0,0,0,10,3,2,
+confirmation_40,1028,True,True,False,74,10,64,,,,0,0,0,2,6,3,
+confirmation_40,1029,False,False,True,500,278,222,431,433,2,69,35,34,7,8,77,"raise (7,8) 7->8 | lower (7,8) 8->7"
+confirmation_40,1030,True,True,False,89,40,49,,,,0,0,0,16,2,6,
+confirmation_40,1031,True,True,False,123,56,67,,,,0,0,0,16,16,5,
+confirmation_40,1032,True,True,False,139,70,69,,,,0,0,0,10,1,6,
+confirmation_40,1033,True,True,False,3,0,3,,,,0,0,0,14,10,1,
+confirmation_40,1034,True,True,False,1,0,1,,,,0,0,0,14,3,1,
+confirmation_40,1035,True,True,False,47,3,44,,,,0,0,0,12,3,2,
+confirmation_40,1036,True,True,False,304,174,130,,,,0,0,0,16,3,5,
+confirmation_40,1037,True,True,False,56,14,42,,,,0,0,0,13,1,4,
+confirmation_40,1038,False,False,True,500,275,225,,,,0,0,0,9,4,7,
+confirmation_40,1039,True,True,False,5,2,3,,,,0,0,0,3,3,1,
+confirmation_40,1040,False,True,True,500,308,192,283,285,2,217,109,108,10,11,218,"raise (10,11) 5->6 | lower (10,11) 6->5"
+comparison_25,1041,False,False,True,500,250,250,279,281,2,221,111,110,7,13,222,"raise (7,13) 6->7 | lower (7,13) 7->6"
+comparison_25,1042,True,True,False,9,2,7,,,,0,0,0,9,7,1,
+comparison_25,1043,True,True,False,4,0,4,,,,0,0,0,14,3,2,
+comparison_25,1044,False,False,True,500,266,234,270,272,2,230,115,115,11,5,233,"raise (11,5) 5->6 | lower (11,5) 6->5"
+comparison_25,1045,False,False,True,500,269,231,,,,0,0,0,6,13,6,
+comparison_25,1046,False,True,True,500,268,232,314,316,2,186,93,93,9,11,192,"raise (9,11) 5->6 | lower (9,11) 6->5"
+comparison_25,1047,True,True,False,288,144,144,,,,0,0,0,15,5,5,
+comparison_25,1048,False,False,True,500,240,260,444,446,2,56,28,28,14,5,62,"raise (14,5) 3->4 | lower (14,5) 4->3"
+comparison_25,1049,True,True,False,210,108,102,,,,0,0,0,2,1,4,
+comparison_25,1050,False,False,True,500,237,263,284,286,2,216,108,108,11,5,218,"lower (11,5) 6->5 | raise (11,5) 5->6"
+comparison_25,1051,True,True,False,84,26,58,,,,0,0,0,12,1,5,
+comparison_25,1052,True,True,False,325,144,181,,,,0,0,0,14,11,4,
+comparison_25,1053,True,True,False,190,74,116,,,,0,0,0,16,2,5,
+comparison_25,1054,True,True,False,147,63,84,,,,0,0,0,16,2,4,
+comparison_25,1055,True,True,False,103,28,75,,,,0,0,0,16,2,6,
+comparison_25,1056,True,True,False,187,122,65,,,,0,0,0,11,1,4,
+comparison_25,1057,True,True,False,62,7,55,,,,0,0,0,5,3,3,
+comparison_25,1058,False,True,True,500,270,230,,,,0,0,0,8,8,8,
+comparison_25,1059,False,False,True,500,236,264,376,378,2,124,62,62,4,5,126,"lower (4,5) 4->3 | raise (4,5) 3->4"
+comparison_25,1060,True,True,False,85,6,79,,,,0,0,0,14,3,4,
+comparison_25,1061,True,True,False,81,20,61,,,,0,0,0,13,1,4,
+comparison_25,1062,False,False,True,500,277,223,,,,0,0,0,8,9,7,
+comparison_25,1063,False,True,True,500,308,192,322,324,2,178,89,89,6,8,181,"lower (6,8) 7->6 | raise (6,8) 6->7"
+comparison_25,1064,True,True,False,34,2,32,,,,0,0,0,6,14,2,
+comparison_25,1065,True,True,False,77,28,49,,,,0,0,0,16,1,4,
