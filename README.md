@@ -1,3 +1,5 @@
+*Following documentation is AI generated*
+
 # PCGRL-Heightmap
 
 This project edits game terrain around fixed quest locations. It starts with a 16 × 16 heightmap generated from Perlin noise, a spawn point, a main quest, and several side quests. The goal is to open a route to the main quest while making exactly the requested number of side quests reachable within the same move budget as the shortest route to the main quest.
